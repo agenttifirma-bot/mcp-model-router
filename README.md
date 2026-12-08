@@ -601,6 +601,36 @@ many MCP clients also support a direct streamable HTTP connection to
 `http://<tailscale-host>:3100/mcp` without a `command` launch - see the
 documentation of your client.
 
+### OpenClaw
+
+Add the server to `~/.openclaw/openclaw.json` under `mcp.servers` (stdio transport):
+
+```json5
+{
+  mcp: {
+    servers: {
+      "model-router": {
+        command: "npx",
+        args: ["-y", "mcp-model-router"],
+        env: {
+          CONFIG_PATH: "/path/to/config.yaml",
+          DB_PATH: "/path/to/mcp-model-router.sqlite",
+          LLM_BASE_URL: "${LLM_BASE_URL}",
+          LLM_API_KEY: "${LLM_API_KEY}",
+        },
+      },
+    },
+  },
+}
+```
+
+Point `CONFIG_PATH` at your copy of `config.example.yaml`, and set `LLM_BASE_URL`
+and `LLM_API_KEY` in the environment or in `~/.openclaw/.env` (the server does not
+start if `LLM_BASE_URL` is unset). Check the connection with
+`openclaw mcp probe model-router`. The router's tools go through OpenClaw's normal
+tool policy; connecting the server does not bypass it. See
+[Connect MCP servers](https://docs.openclaw.ai/tools/mcp) in the OpenClaw docs.
+
 ## Running in a Proxmox LXC
 
 No Docker - the server runs directly as a Node process under a systemd unit.
