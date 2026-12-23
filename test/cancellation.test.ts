@@ -140,7 +140,11 @@ describe("client cancellation stops model calls", () => {
     const call = client.callTool({ name: "route_and_complete", arguments: { taskType: "general", prompt: "hi" } }, undefined, {
       signal: ac.signal,
     });
-    await sleep(300);
+    // Cancel only once the provider has the request: a fixed 300 ms was sometimes too short
+    // on CI (received 0), so the test cancelled before the call had started.
+    const deadline = Date.now() + 5000;
+    while (provider.received < 1 && Date.now() < deadline) await sleep(20);
+    await sleep(100);
     ac.abort();
     await expect(call).rejects.toThrow();
     await provider.settled();
