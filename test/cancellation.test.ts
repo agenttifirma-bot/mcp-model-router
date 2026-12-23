@@ -70,6 +70,13 @@ async function startProvider(delayMs: number): Promise<FakeProvider> {
       // Give an aborted fetch a moment to close its socket, then wait for open requests.
       await new Promise((r) => setTimeout(r, 50));
       await Promise.all([...pending]);
+      // On a slow runner the close event can arrive after the snapshot above, so also wait
+      // (at most 3 s) until every received request is counted as completed or aborted.
+      const deadline = Date.now() + 3000;
+      while (state.completed + state.aborted < state.received && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await Promise.all([...pending]);
     },
     close: () =>
       new Promise<void>((r) => {
