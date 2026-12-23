@@ -78,7 +78,19 @@ export interface EvalCaseResult {
 export interface EvalModelSummary {
   model: string;
   avgLatencyMs: number;
+  /**
+   * Share of expectedContains passes among the calls that got an answer:
+   * failed calls are left out of both numerator and denominator, so a model
+   * whose other calls time out can still show 1. Read it together with
+   * passRateIncludingErrors and errorCount.
+   */
   passRate: number | null;
+  /** Share of passes over all attempts with expectedContains; failed calls count as not passed. */
+  passRateIncludingErrors: number | null;
+  /** Cases that passed the expectedContains check. */
+  passedCount: number;
+  /** Cases with expectedContains (the denominator of passRateIncludingErrors). */
+  expectedCount: number;
   avgJudgeScore: number | null;
   /** Tapaukset, joissa tuomaria pyydettiin mutta pistettä ei saatu. */
   judgeErrorCount: number;
@@ -266,7 +278,8 @@ function estimatePriceUsd(
   return (promptTokens / 1_000_000) * pricing.inputPerMillionUsd + (completionTokens / 1_000_000) * pricing.outputPerMillionUsd;
 }
 
-function summarizePerModel(models: string[], results: EvalCaseResult[]): EvalModelSummary[] {
+function summarizePerModel(models: string[], cases: EvalPromptCase[], results: EvalCaseResult[]): EvalModelSummary[] {
+  const expectedByPromptId = new Map(cases.map((c) => [c.id, c.expectedContains !== undefined]));
   return models.map((model) => {
     const modelResults = results.filter((r) => r.model === model);
     const latencies = modelResults.map((r) => r.latencyMs);
@@ -276,6 +289,10 @@ function summarizePerModel(models: string[], results: EvalCaseResult[]): EvalMod
     const passRate = withExpectation.length
       ? withExpectation.filter((r) => r.passed === true).length / withExpectation.length
       : null;
+    // Failed calls have passed=null, so the denominator comes from the prompt set, not from the results.
+    const expectedRows = modelResults.filter((r) => expectedByPromptId.get(r.promptId));
+    const passedCount = expectedRows.filter((r) => r.passed === true).length;
+    const passRateIncludingErrors = expectedRows.length ? passedCount / expectedRows.length : null;
 
     const withJudge = modelResults.filter((r) => r.judgeScore !== null) as Array<EvalCaseResult & { judgeScore: number }>;
     const avgJudgeScore = withJudge.length ? withJudge.reduce((a, b) => a + b.judgeScore, 0) / withJudge.length : null;
@@ -287,6 +304,9 @@ function summarizePerModel(models: string[], results: EvalCaseResult[]): EvalMod
       model,
       avgLatencyMs,
       passRate,
+      passRateIncludingErrors,
+      passedCount,
+      expectedCount: expectedRows.length,
       avgJudgeScore,
       judgeErrorCount: modelResults.filter((r) => r.judgeError !== null).length,
       avgPriceUsd,
@@ -471,7 +491,7 @@ export async function runEval(
     models: input.models,
     judgeUsed,
     cases: results,
-    perModel: summarizePerModel(input.models, results),
+    perModel: summarizePerModel(input.models, cases, results),
     perTaskType: summarizePerTaskType(input.models, cases, results),
   };
 }
