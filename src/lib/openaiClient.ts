@@ -5,7 +5,14 @@
  */
 
 import { estimateInputTokens, type TokenBudget } from "./budget.js";
-import { EmptyResponseError, LimitExceededError, MAX_TIMEOUT_MS, MAX_TOKENS_PER_CALL } from "./limits.js";
+import {
+  CancelledError,
+  EmptyResponseError,
+  LimitExceededError,
+  MAX_TIMEOUT_MS,
+  MAX_TOKENS_PER_CALL,
+  ProviderErrorResponseError,
+} from "./limits.js";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -22,6 +29,8 @@ export interface ChatCompletionResult {
   text: string;
   model: string;
   usage?: ChatUsage;
+  /** The provider's `finish_reason`, e.g. `stop` or `length` (cut at max_tokens). Missing if not sent. */
+  finishReason?: string;
   raw: unknown;
 }
 
@@ -35,6 +44,8 @@ export interface CallChatCompletionOptions {
   maxTokens?: number;
   /** Pakollinen: jokainen kutsu varaa budjetista ennen lähettämistä. */
   budget: TokenBudget;
+  /** Abort signal of the MCP request (the SDK's extra.signal). Cancelling it aborts the HTTP call. */
+  signal?: AbortSignal;
 }
 
 export function joinUrl(baseUrl: string, path: string): string {
@@ -91,6 +102,16 @@ function wasNotSent(err: unknown): boolean {
   return typeof code === "string" && NOT_SENT_ERROR_CODES.has(code);
 }
 
+/** Message text from an OpenAI-style `error` field: a string, or an object with `message`. */
+function providerErrorText(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (typeof error === "object" && error !== null) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "";
+}
+
 export async function callChatCompletion(opts: CallChatCompletionOptions): Promise<ChatCompletionResult> {
   // 1) Kattotarkistus ennen mitään muuta: liian suurta max_tokensia ei pienennetä hiljaa, vaan kutsu hylätään.
   if (opts.maxTokens !== undefined) {
@@ -104,6 +125,11 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
   const timeoutMs = opts.timeoutMs ?? 60_000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new Error(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}; no call made`);
+  }
+
+  // Already cancelled: no call and no reservation.
+  if (opts.signal?.aborted) {
+    throw new CancelledError(`Request to model '${opts.model}' was cancelled by the client before it was sent; no call made`);
   }
 
   // 2) Varaus ENNEN kutsua: syötteen arvio + max_tokens. Epäonnistunut kutsu ei vapauta varausta,
@@ -127,7 +153,8 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         max_tokens: maxTokens,
       }),
-      signal: controller.signal,
+      // Both the timeout and client cancellation abort the same call (AbortSignal.any: Node 20.3+).
+      signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
     });
 
     if (!res.ok) {
@@ -138,9 +165,17 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
 
     const json = (await res.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string }; finish_reason?: unknown }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+      error?: unknown;
     };
+
+    // HTTP 200 with an error body: report the provider's message, not "empty response".
+    // The reservation stays (no settle): it is unclear whether the model already worked,
+    // and usage in an error body is not trusted.
+    if (json !== null && typeof json === "object" && json.error !== undefined && json.error !== null) {
+      throw new ProviderErrorResponseError(opts.model, providerErrorText(json.error));
+    }
 
     const content: unknown = json.choices?.[0]?.message?.content;
     const text = typeof content === "string" ? content : "";
@@ -161,8 +196,19 @@ export async function callChatCompletion(opts: CallChatCompletionOptions): Promi
       throw new EmptyResponseError(opts.model);
     }
 
-    return { text, model: json.model ?? opts.model, usage, raw: json };
+    const finishReason = json.choices?.[0]?.finish_reason;
+    return {
+      text,
+      model: json.model ?? opts.model,
+      usage,
+      ...(typeof finishReason === "string" ? { finishReason } : {}),
+      raw: json,
+    };
   } catch (err) {
+    if (opts.signal?.aborted && !(err instanceof EmptyResponseError)) {
+      // The reservation stays: the request was already sent, so the model may have worked.
+      throw new CancelledError(`Request to model '${opts.model}' was cancelled by the client`);
+    }
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error(`Request to model '${opts.model}' timed out (${timeoutMs} ms)`);
     }
