@@ -148,9 +148,12 @@ describe("client cancellation stops model calls", () => {
     await provider.settled();
     await client.close();
 
-    expect(provider.received).toBe(1);
-    expect(provider.aborted).toBe(1);
-    expect(provider.completed).toBe(0);
+    // One assertion so a failure shows all three counts (CI has failed here with aborted 0).
+    expect({ received: provider.received, aborted: provider.aborted, completed: provider.completed }).toEqual({
+      received: 1,
+      aborted: 1,
+      completed: 0,
+    });
   });
 
   it("run_eval: cancelling the MCP request stops starting new calls", async () => {
