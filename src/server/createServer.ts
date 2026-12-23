@@ -127,7 +127,13 @@ export function createServer(config: AppConfig, db?: Db): McpServer {
       return {
         content: [{ type: "text" as const, text: text.join("\n") }],
         structuredContent: {
-          tasks: Object.fromEntries(entries.map(([task, route]) => [task, route])),
+          // Only the routing a caller needs: never the route's systemPrompt (or other internal settings).
+          tasks: Object.fromEntries(
+            entries.map(([task, route]) => [
+              task,
+              route.fallbackModel ? { model: route.model, fallbackModel: route.fallbackModel } : { model: route.model },
+            ]),
+          ),
           available: available ? { models: available.ids, cached: available.cached } : null,
           availableError: fetchError ?? null,
         },
@@ -189,7 +195,10 @@ export function createServer(config: AppConfig, db?: Db): McpServer {
           const parts = [
             `${m.model}:`,
             `avg latency ${m.avgLatencyMs.toFixed(0)} ms`,
-            m.passRate !== null ? `pass ${(m.passRate * 100).toFixed(0)}%` : null,
+            m.passRate !== null ? `pass ${(m.passRate * 100).toFixed(0)}% of answered` : null,
+            m.passRateIncludingErrors !== null
+              ? `pass ${(m.passRateIncludingErrors * 100).toFixed(0)}% of all attempts (${m.passedCount}/${m.expectedCount})`
+              : null,
             m.avgJudgeScore !== null ? `avg judge ${m.avgJudgeScore.toFixed(2)}/5` : null,
             m.judgeErrorCount > 0 ? `judge score missing ${m.judgeErrorCount}/${m.caseCount}` : null,
             m.avgPriceUsd !== null ? `avg price ${m.avgPriceUsd.toFixed(6)} USD` : null,

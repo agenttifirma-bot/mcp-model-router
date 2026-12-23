@@ -309,7 +309,7 @@ tasks:
 | Tool                  | Description                                                            |
 |-----------------------|-------------------------------------------------------------------------|
 | `route_and_complete`  | Picks a model by the `taskType` parameter and completes the prompt. Uses the fallback model when needed. Optional `maxTokens` (integer 1-4096; a larger value is rejected). |
-| `list_models`         | Lists the task types in `config.yaml` and the models available from the server's `/models` endpoint (cached; optional `refresh` bypasses the cache; see the limitations below). |
+| `list_models`         | Lists the task types in `config.yaml` (only `model` and `fallbackModel`, never a route's `systemPrompt`) and the models available from the server's `/models` endpoint (cached; optional `refresh` bypasses the cache; see the limitations below). |
 | `get_usage`           | Returns the state of usage and budget from LiteLLM/OpenRouter. Optional `includeRaw` (boolean, default `false`) adds the provider's raw response; see [`get_usage` and `includeRaw`](#get_usage-and-includeraw). |
 | `run_eval`            | Runs a JSON prompt set across several models and reports cost/latency/quality. |
 
@@ -451,8 +451,12 @@ Notes:
   `config.yaml`) and `error` (an error message or `null`).
 - `perModel`: a summary per model - `avgLatencyMs`, `passRate` (the share of
   `expectedContains` passes, 0-1, **with failed calls excluded**, `null` if
-  none of the prompts had an `expectedContains` field), `avgJudgeScore`,
-  `avgPriceUsd` and `errorCount`/`caseCount`. This is the fastest way to
+  none of the prompts had an `expectedContains` field),
+  `passRateIncludingErrors` (the same share over all attempts, failed calls
+  count as not passed; `passedCount`/`expectedCount` give the raw numbers),
+  `avgJudgeScore`, `avgPriceUsd` and `errorCount`/`caseCount`. A model whose
+  calls half time out can show `passRate` 1 but `passRateIncludingErrors`
+  0.5, so read them together. This is the fastest way to
   compare models: a lower `avgPriceUsd` and `avgLatencyMs` while
   `passRate`/`avgJudgeScore` stays high enough tells you which model to pick
   for the `tasks` block of `config.yaml`.

@@ -70,6 +70,13 @@ async function startProvider(delayMs: number): Promise<FakeProvider> {
       // Give an aborted fetch a moment to close its socket, then wait for open requests.
       await new Promise((r) => setTimeout(r, 50));
       await Promise.all([...pending]);
+      // On a slow runner the close event can arrive after the snapshot above, so also wait
+      // (at most 3 s) until every received request is counted as completed or aborted.
+      const deadline = Date.now() + 3000;
+      while (state.completed + state.aborted < state.received && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await Promise.all([...pending]);
     },
     close: () =>
       new Promise<void>((r) => {
@@ -133,7 +140,11 @@ describe("client cancellation stops model calls", () => {
     const call = client.callTool({ name: "route_and_complete", arguments: { taskType: "general", prompt: "hi" } }, undefined, {
       signal: ac.signal,
     });
-    await sleep(300);
+    // Cancel only once the provider has the request: a fixed 300 ms was sometimes too short
+    // on CI (received 0), so the test cancelled before the call had started.
+    const deadline = Date.now() + 5000;
+    while (provider.received < 1 && Date.now() < deadline) await sleep(20);
+    await sleep(100);
     ac.abort();
     await expect(call).rejects.toThrow();
     await provider.settled();
@@ -141,9 +152,12 @@ describe("client cancellation stops model calls", () => {
     await provider.settled();
     await client.close();
 
-    expect(provider.received).toBe(1);
-    expect(provider.aborted).toBe(1);
-    expect(provider.completed).toBe(0);
+    // One assertion so a failure shows all three counts (CI has failed here with aborted 0).
+    expect({ received: provider.received, aborted: provider.aborted, completed: provider.completed }).toEqual({
+      received: 1,
+      aborted: 1,
+      completed: 0,
+    });
   });
 
   it("run_eval: cancelling the MCP request stops starting new calls", async () => {
