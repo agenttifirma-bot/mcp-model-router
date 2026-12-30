@@ -18,7 +18,7 @@ sequenceDiagram
     R->>M: primary model
     M->>B: reserve input estimate + max_tokens
     alt budget would be exceeded
-        B-->>C: refused, no model called, no fallback
+        B-->>C: refused, this model is not called, no fallback
     else reserved
         M->>P: POST /chat/completions
         alt answer
@@ -34,7 +34,8 @@ sequenceDiagram
 ```
 
 `run_eval` and its optional judge use the same `callChatCompletion`, so every
-model call passes the same budget check.
+model call passes the same budget check. A cancellation by the client (not in
+the diagram) aborts the running call and does not start the fallback.
 
 ## Code map
 
@@ -64,40 +65,45 @@ does not see calls made by other clients.
 Counting tokens after each answer would let parallel calls pass the limit
 together. The check and the reservation are therefore one `BEGIN IMMEDIATE`
 transaction, which also holds between processes that share the database file.
-If the real usage is unknown, the reservation stays. **Cost:** timeouts use up
+If the real usage is unknown, the reservation stays. It is released only when
+the provider certainly did no work, for example HTTP 401 or 429, or a refused
+connection. **Cost:** timeouts use up
 budget even when the model did nothing, so many failures can close the router
 for the rest of the day.
 
-### Budget errors and cancellations never start the fallback
+### Budget refusals and cancellations never start the fallback
 
 The fallback is for a failing model. A refused budget is not a model failure,
 and after a cancellation nobody is waiting for the answer. Both have their own
 error class, so the router can tell them apart from provider errors.
 
-### Stateless HTTP, with one exception
+### Stateless HTTP, except for cancellation
 
 Each HTTP request gets its own server object, so agents can call in parallel
 and there are no sessions to clean up. The exception is a small in-memory list
 of running requests (`src/transport/inFlight.ts`): MCP clients send a
 cancellation as a separate request, and without the list the paid model call
 would run to the end. **Cost:** clients that share an address and a request id
-cannot be told apart. In that case nothing is cancelled.
+cannot be told apart. In that case nothing is cancelled, except in a rare race
+described in the README's [Known limitations](../README.md#known-limitations).
 
 ### Bookkeeping must not change the result
 
-A failed write to the call log or the eval results is reported on stderr, and
+A failed write of a call log or eval result row is reported on stderr, and
 the call still succeeds. Otherwise a full disk would look like a model failure
 and trigger a second paid call. The budget reservation is the opposite case: if
-it cannot be written, no call is made.
+it cannot be written, that model is not called.
 
 ## Testing
 
 - **Unit tests** replace the provider with HTTP mocks (undici) and cover error
   bodies, timeouts, missing usage and similar cases.
-- **End-to-end tests** (`test/*.e2e.test.ts`) start the real server and connect
-  with the official MCP client over stdio and HTTP.
+- **End-to-end tests** (`test/*.e2e.test.ts`) cover startup from the command
+  line and use the official MCP client over stdio and HTTP.
 - **Recorded model answers** (`test/cassettes/`) are replayed in CI against a
-  baseline, so a change in the evaluation logic is caught without paid calls.
+  baseline with [evalkit](https://github.com/tonyweckstrom1987/evalkit), a
+  separate project, without paid calls. The router's own `run_eval` is covered
+  by `test/runEval.test.ts`.
 - **[mcp-doctor](https://github.com/tonyweckstrom1987/mcp-doctor)** checks the
   MCP handshake and the tool schemas in CI.
 
