@@ -5,13 +5,13 @@
  */
 
 import { estimateInputTokens, type TokenBudget } from "./budget.js";
+import { effectiveCostLimits } from "./costLimits.js";
 import {
   CancelledError,
   cleanProviderMessage,
   EmptyResponseError,
   LimitExceededError,
   MAX_TIMEOUT_MS,
-  MAX_TOKENS_PER_CALL,
   ProviderErrorResponseError,
 } from "./limits.js";
 
@@ -115,12 +115,13 @@ function providerErrorText(error: unknown): string {
 
 export async function callChatCompletion(opts: CallChatCompletionOptions): Promise<ChatCompletionResult> {
   // 1) Kattotarkistus ennen mitään muuta: liian suurta max_tokensia ei pienennetä hiljaa, vaan kutsu hylätään.
+  const { maxTokensPerCall } = effectiveCostLimits({ maxTokensPerCall: opts.budget.maxTokensPerCall });
   if (opts.maxTokens !== undefined) {
-    if (!Number.isInteger(opts.maxTokens) || opts.maxTokens < 1 || opts.maxTokens > MAX_TOKENS_PER_CALL) {
-      throw new LimitExceededError(`maxTokens must be an integer between 1 and ${MAX_TOKENS_PER_CALL}; no call made`);
+    if (!Number.isInteger(opts.maxTokens) || opts.maxTokens < 1 || opts.maxTokens > maxTokensPerCall) {
+      throw new LimitExceededError(`maxTokens must be an integer between 1 and ${maxTokensPerCall}; no call made`);
     }
   }
-  const maxTokens = opts.maxTokens ?? MAX_TOKENS_PER_CALL;
+  const maxTokens = opts.maxTokens ?? maxTokensPerCall;
   // Ennen varausta: virheellinen aikakatkaisu ei saa kuluttaa budjettia.
   // Liian suuri arvo ylivuotaisi setTimeoutissa 1 ms:iin ja katkaisisi jokaisen kutsun heti.
   const timeoutMs = opts.timeoutMs ?? 60_000;

@@ -7,7 +7,8 @@ import { callChatCompletion, type ChatMessage } from "../lib/openaiClient.js";
 import { resolveModelId } from "../lib/modelId.js";
 import type { Db } from "../lib/db.js";
 import { budgetFor, type TokenBudget } from "../lib/budget.js";
-import { CancelledError, EmptyResponseError, LimitExceededError, MAX_CALLS_PER_EVAL_RUN } from "../lib/limits.js";
+import { effectiveCostLimits } from "../lib/costLimits.js";
+import { CancelledError, EmptyResponseError, LimitExceededError } from "../lib/limits.js";
 import { getEvalDirFromEnv, resolveEvalPromptPath } from "../lib/evalPath.js";
 import { logEvalResultSafely } from "../lib/safeLog.js";
 
@@ -249,7 +250,7 @@ async function judgeResponse(
       timeoutMs: config.provider.timeoutMs,
       budget,
       signal,
-      maxTokens: config.eval.judge.maxTokens ?? DEFAULT_JUDGE_MAX_TOKENS,
+      maxTokens: config.eval.judge.maxTokens ?? Math.min(DEFAULT_JUDGE_MAX_TOKENS, budget.maxTokensPerCall ?? DEFAULT_JUDGE_MAX_TOKENS),
       messages: [
         { role: "system", content: system },
         { role: "user", content: userPrompt },
@@ -401,12 +402,13 @@ export async function runEval(
 
   // Kutsuraja tarkistetaan ENNEN kuin mitään kirjataan tai kutsutaan. Judge-kutsut lasketaan mukaan.
   const plannedCalls = input.models.length * cases.length * (judgeUsed ? 2 : 1);
-  if (plannedCalls > MAX_CALLS_PER_EVAL_RUN) {
+  const { maxCallsPerEvalRun } = effectiveCostLimits(config.limits);
+  if (plannedCalls > maxCallsPerEvalRun) {
     throw new LimitExceededError(
-      `run_eval would make ${plannedCalls} model calls; at most ${MAX_CALLS_PER_EVAL_RUN} are allowed per run. Run not started`,
+      `run_eval would make ${plannedCalls} model calls; at most ${maxCallsPerEvalRun} are allowed per run. Run not started`,
     );
   }
-  const budget = budgetFor(db);
+  const budget = budgetFor(db, config.limits);
   if (signal?.aborted) throw new CancelledError("run_eval was cancelled by the client. Run not started");
 
   // eval_run täytyy olla tallessa ennen eval_result-rivejä, koska

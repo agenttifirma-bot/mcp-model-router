@@ -1,7 +1,8 @@
 /**
- * Kovakoodatut kustannuskatot. Näitä ei voi muuttaa ympäristömuuttujalla,
- * konfiguraatiolla eikä työkalun parametrilla - vain muokkaamalla tätä
- * tiedostoa. Ylitys kielletään ennen mallikutsua.
+ * Hard cost ceilings. Configuration and environment variables can only lower
+ * them (see costLimits.ts), never raise them; a tool parameter can do neither.
+ * Raising a ceiling means editing this file. Exceeding a limit is refused
+ * before the model call.
  */
 
 /** Suurin sallittu max_tokens yhdelle kutsulle. Jos kutsuja ei anna arvoa, käytetään tätä. */

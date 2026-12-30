@@ -1,7 +1,9 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { load as parseYaml } from "js-yaml";
+import { COST_LIMIT_ENV, COST_LIMIT_NAMES, effectiveCostLimits, parseCostLimit } from "../lib/costLimits.js";
 import { AppConfigSchema, type AppConfig } from "./schema.js";
+import { StartupConfigError } from "./startup.js";
 
 /**
  * Korvaa merkkijonoissa ${NIMI} ja ${NIMI:-oletus} -viittaukset ympäristömuuttujilla.
@@ -109,7 +111,31 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     const issues = result.error.issues
       .map((issue) => `  - ${issue.path.join(".") || "(juuri)"}: ${issue.message}`)
       .join("\n");
-    throw new Error(`Config file '${configPath}' is invalid:\n${issues}`);
+    throw new StartupConfigError(`Config file '${configPath}' is invalid:\n${issues}`);
   }
-  return result.data;
+  return applyCostLimits(result.data, env);
+}
+
+/**
+ * Adds the limits from environment variables to those of config.yaml. When both
+ * set the same limit, the lower one wins, so neither source can loosen the other.
+ */
+function applyCostLimits(config: AppConfig, env: NodeJS.ProcessEnv): AppConfig {
+  const configured = { ...config.limits };
+  for (const name of COST_LIMIT_NAMES) {
+    const variable = COST_LIMIT_ENV[name];
+    const raw = env[variable];
+    if (raw === undefined || raw.trim() === "") continue;
+    const parsed = parseCostLimit(name, raw);
+    if ("error" in parsed) throw new StartupConfigError(`${variable} ${parsed.error}`);
+    configured[name] = Math.min(parsed.value, configured[name] ?? parsed.value);
+  }
+  const limits = effectiveCostLimits(configured);
+  const judgeMaxTokens = config.eval.judge.maxTokens;
+  if (judgeMaxTokens !== undefined && judgeMaxTokens > limits.maxTokensPerCall) {
+    throw new StartupConfigError(
+      `eval.judge.maxTokens must not exceed the max_tokens limit in force (${limits.maxTokensPerCall}); lower it or remove it`,
+    );
+  }
+  return { ...config, limits };
 }

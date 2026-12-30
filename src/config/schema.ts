@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseCostLimit, type CostLimitName } from "../lib/costLimits.js";
 import { MAX_TIMEOUT_MS, MAX_TOKENS_PER_CALL } from "../lib/limits.js";
 
 /**
@@ -80,6 +81,27 @@ export const DatabaseConfigSchema = z.object({
   path: z.string().min(1).default("./data/mcp-model-router.sqlite"),
 });
 
+const costLimit = (name: CostLimitName) =>
+  z
+    .unknown()
+    .transform((raw, ctx): number => {
+      const parsed = parseCostLimit(name, raw);
+      if ("value" in parsed) return parsed.value;
+      ctx.addIssue({ code: "custom", message: parsed.error });
+      return z.NEVER;
+    })
+    .optional();
+
+/**
+ * Optional, tighten-only cost limits. Strict: a misspelled key must not leave
+ * the user believing that a lower limit is in force.
+ */
+export const CostLimitsConfigSchema = z.strictObject({
+  maxTokensPerCall: costLimit("maxTokensPerCall"),
+  maxCallsPerEvalRun: costLimit("maxCallsPerEvalRun"),
+  dailyTokenBudget: costLimit("dailyTokenBudget"),
+});
+
 export const AppConfigSchema = z.object({
   server: z
     .object({
@@ -95,6 +117,7 @@ export const AppConfigSchema = z.object({
     }),
   usage: UsageConfigSchema,
   eval: EvalConfigSchema.prefault({ judge: { enabled: false }, pricing: {} }),
+  limits: CostLimitsConfigSchema.optional(),
   database: DatabaseConfigSchema.default({ path: "./data/mcp-model-router.sqlite" }),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
