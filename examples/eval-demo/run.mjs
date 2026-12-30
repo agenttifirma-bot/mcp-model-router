@@ -60,10 +60,11 @@ export async function runEvalDemo({ fromSource = false } = {}) {
 
 function printReport({ report }) {
   const row = (...cols) => console.log(`  ${cols[0].padEnd(12)}${cols[1].padEnd(12)}${cols[2].padEnd(8)}${cols[3]}`);
-  console.log("run_eval: 2 models x 4 prompts (examples/eval-demo/prompts.json)\n");
+  const promptCount = report.cases.length / MODELS.length;
+  console.log(`run_eval: ${MODELS.length} models x ${promptCount} prompts (examples/eval-demo/prompts.json)\n`);
   row("model", "task type", "passed", "avg price/call");
   for (const t of report.perTaskType) {
-    row(t.model, t.taskType, `${t.passedCount}/${t.expectedCount}`, `${t.avgPriceUsd.toFixed(6)} USD`);
+    row(t.model, t.taskType, `${t.passedCount}/${t.expectedCount}`, t.avgPriceUsd === null ? "n/a" : `${t.avgPriceUsd.toFixed(6)} USD`);
   }
   console.log("\nFailed checks:\n");
   for (const c of report.cases.filter((c) => c.passed !== true)) {
@@ -75,7 +76,10 @@ function printReport({ report }) {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   runEvalDemo({ fromSource: process.argv.includes("--from-source") })
-    .then(printReport)
+    .then((summary) => {
+      printReport(summary);
+      if (summary.report.cases.some((c) => c.error !== null)) process.exitCode = 1;
+    })
     .catch((err) => {
       console.error(`eval demo failed: ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;
