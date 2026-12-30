@@ -1,0 +1,6 @@
+[
+  { "id": "facts-01", "prompt": "What is the capital of Finland? One word.", "expectedContains": "Helsinki" },
+  { "id": "facts-02", "prompt": "Which planet is known as the Red Planet? One word.", "expectedContains": "Mars" },
+  { "id": "reasoning-01", "prompt": "A bat and a ball cost 1.10 in total. The bat costs 1.00 more than the ball. What does the ball cost?", "expectedContains": "0.05" },
+  { "id": "reasoning-02", "prompt": "5 machines make 5 parts in 5 minutes. How many minutes do 100 machines need for 100 parts?", "expectedContains": "5 minutes" }
+]
