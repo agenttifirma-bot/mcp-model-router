@@ -1,0 +1,31 @@
+# Config for the eval demo (examples/eval-demo/run.mjs).
+# LLM_BASE_URL points at a local fake provider: no real model, no API key.
+provider:
+  baseUrl: ${LLM_BASE_URL:-http://127.0.0.1:9}
+  apiKey: ""
+  timeoutMs: 5000
+  kind: litellm
+
+# run_eval accepts only models named here (or in eval.allowedModels).
+tasks:
+  general:
+    model: demo/small
+    fallbackModel: demo/large
+
+eval:
+  # Invented prices, so that the report has a cost column.
+  pricing:
+    demo/small:
+      inputPerMillionUsd: 0.1
+      outputPerMillionUsd: 0.4
+    demo/large:
+      inputPerMillionUsd: 2
+      outputPerMillionUsd: 8
+
+usage:
+  provider: litellm
+  baseUrl: ${LLM_BASE_URL:-http://127.0.0.1:9}
+  apiKey: ""
+
+database:
+  path: ${DB_PATH:-./data/eval-demo.sqlite}

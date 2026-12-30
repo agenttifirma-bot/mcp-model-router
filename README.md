@@ -64,6 +64,33 @@ All answers came from a local fake provider: no API key, no cost.
 
 The routing rules are in [`examples/routing-demo/demo-config.yaml`](./examples/routing-demo/demo-config.yaml): each task type names a model and an optional fallback. The fake provider ([`fake-provider.mjs`](./examples/routing-demo/fake-provider.mjs)) answers HTTP 503 for the `orchestration` primary model, so the last line shows the fallback taking over. Edit the config and run `npm run example` again to see the routing change. `npm test` runs the same demo as an end-to-end test (`test/example.e2e.test.ts`), so CI catches it if the example breaks.
 
+### Compare two models without a key
+
+The same setup for `run_eval`: two fake models answer the same four prompts, and the report shows where the cheaper one is good enough and where it is not.
+
+```bash
+npm run example:eval
+```
+
+```
+run_eval: 2 models x 4 prompts (examples/eval-demo/prompts.json)
+
+  model       task type   passed  avg price/call
+  demo/small  facts       2/2     0.000030 USD
+  demo/small  reasoning   0/2     0.000030 USD
+  demo/large  facts       2/2     0.000600 USD
+  demo/large  reasoning   2/2     0.000600 USD
+
+Failed checks:
+
+  demo/small  reasoning-01  answered: The ball costs 0.10.
+  demo/small  reasoning-02  answered: They need 100 minutes.
+
+The models, answers and prices are fake: no API key, no cost. The server and the checks are real.
+```
+
+The prompts and expected words are in [`examples/eval-demo/prompts.json`](./examples/eval-demo/prompts.json). For results from real models, see [Example: measured comparison](#example-measured-comparison).
+
 ## Quick start from npm
 
 No clone needed. In an empty directory:
