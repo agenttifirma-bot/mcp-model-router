@@ -1,16 +1,10 @@
 # mcp-model-router
 
-[![CI](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml/badge.svg)](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
-
-> **Summary:** An MCP server that *complements* LiteLLM instead of replacing it. It (1) picks a model by task type from `config.yaml`, (2) reads usage and budget from LiteLLM or OpenRouter, and (3) runs the same prompt set across several models and compares cost, latency and quality. Works over stdio or streamable HTTP; SQLite stores call logs, eval results and the daily token budget reservations.
-
-**Technologies:** TypeScript, Node.js 22/24, Model Context Protocol (stdio and streamable HTTP), SQLite, vitest. License: [LICENSE](./LICENSE).
-
-**Contents:** [Try it in a minute](#try-it-in-a-minute) · [Quick start from npm](#quick-start-from-npm) · [Quick start from source](#quick-start-from-source) · [Try it without a key](#try-it-without-an-llm-key) · [Architecture](#architecture) · [Installation](#installation) · [MCP tools](#mcp-tools) · [Measured comparison](#example-measured-comparison) · [Claude Desktop / Cursor](#claude-desktop--cursor-configuration) · [Proxmox LXC](#running-in-a-proxmox-lxc) · [Security](#security) · [Known limitations](#known-limitations)
+[![CI](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml/badge.svg)](https://github.com/tonyweckstrom1987/mcp-model-router/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/mcp-model-router)](https://www.npmjs.com/package/mcp-model-router) ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
 An MCP server that **complements LiteLLM and does not replace it**. LiteLLM and
 OpenRouter already handle per-agent keys and spending caps; this server does not
-rebuild them. It does three things:
+rebuild them. It does three things, over stdio or streamable HTTP:
 
 1. **Model selection by task type** - reads the per-task-type models from
    `config.yaml` (e.g. `general`, `code`, `writing`, `orchestration`) and calls
@@ -28,6 +22,12 @@ rebuild them. It does three things:
 SQLite stores call logs, eval results and the router's own daily token
 budget (the `token_budget` table, see [Security](#security)). Spend and credit
 shown by `get_usage` are not stored: they are read from the provider each time.
+
+**New here?** Run the [demo](#try-it-in-a-minute) (no API key needed), then read [how it works and why](./docs/architecture.md).
+
+**Technologies:** TypeScript, Node.js 22/24, Model Context Protocol (stdio and streamable HTTP), SQLite, vitest. License: [LICENSE](./LICENSE).
+
+**Contents:** [Try it in a minute](#try-it-in-a-minute) · [Quick start from npm](#quick-start-from-npm) · [Quick start from source](#quick-start-from-source) · [Try it without a key](#try-it-without-an-llm-key) · [Architecture](#architecture) · [Installation](#installation) · [MCP tools](#mcp-tools) · [Measured comparison](#example-measured-comparison) · [Claude Desktop / Cursor](#claude-desktop--cursor-configuration) · [Proxmox LXC](#running-in-a-proxmox-lxc) · [Security](#security) · [Known limitations](#known-limitations)
 
 ## Try it in a minute
 
@@ -126,7 +126,7 @@ LLM_BASE_URL=http://localhost:4000 MCP_TRANSPORT=http MCP_HTTP_PORT=3100 npm sta
 curl -s -X POST http://127.0.0.1:3100/mcp \
   -H "Authorization: Bearer $MCP_AUTH_TOKEN" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"route_and_complete","arguments":{"taskType":"general","prompt":"Sano hei suomeksi"}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"route_and_complete","arguments":{"taskType":"general","prompt":"Say hello in Finnish"}}}'
 ```
 
 The last command (`curl`) sends a `tools/call` request to the server's `/mcp`
@@ -143,7 +143,7 @@ The command uses `dist/index.js`, so first run `npm install && npm run build` (s
 ```bash
 cp config.example.yaml config.yaml
 (printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"kokeilu","version":"0"}}}' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"try-it","version":"0"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_models","arguments":{}}}'; sleep 2) | node dist/index.js
 ```
@@ -166,7 +166,7 @@ When the server's `/models` endpoint answers, the same call lists the models the
 
 ```
 Available models (litellm /models, 3):
-- extra-malli
+- extra-model
 - openrouter/deepseek/deepseek-v4.1-flash
 - openrouter/qwen/qwen3-coder
 ```
@@ -174,6 +174,8 @@ Available models (litellm /models, 3):
 (Output from a local stub server that returns three model ids; the 3 listed models are the stub's.)
 
 ## Architecture
+
+Request flow, code map and design decisions: [`docs/architecture.md`](./docs/architecture.md).
 
 ```
                        ┌─────────────────────────┐
@@ -375,7 +377,7 @@ prompt file is caught before `run_eval` meets it. evalkit reads this array forma
 **Recorded responses (llm-cassette):** `test/cassettes/fi.json` contains the responses of a real model (`deepseek-flash`)
 to 20 prompts, and `test/cassettes/fi.baseline.json` holds the results computed from them. `npm run eval:replay`
 replays the responses without a network or a key and compares them to the baseline; CI runs it, so a
-regression in the evaluation logic (e.g. a change in the checks) fails CI. For a new recording (needs your own LiteLLM key, costs a few cents):
+changed prompt set or a changed check in evalkit fails CI. The replay does not run this repository's own `run_eval`; `test/runEval.test.ts` covers that. For a new recording (needs your own LiteLLM key, costs a few cents):
 set `EVALKIT_BASE_URL`, `EVALKIT_MODELS` and `LLM_API_KEY`, run `npm run eval:record` and then
 `npm run eval:anonymize`, which replaces the real address with a placeholder and refuses if the cassette contains `ts.net`,
 a string that looks like a key (`Bearer`, `api_key`, `sk-…`), a private or tailnet IPv4 address, or the original server
