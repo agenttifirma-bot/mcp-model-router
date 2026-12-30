@@ -192,6 +192,14 @@ describe("the limits in force apply to the calls", () => {
     expect((await run(["a", "b"], false)).cases).toHaveLength(4);
   });
 
+  it("(b) dailyTokenBudget also stops run_eval calls", async () => {
+    writeFileSync(join(workDir, "one.json"), JSON.stringify([{ id: "1", prompt: "x" }]));
+    const config = load("limits:\n  maxTokensPerCall: 100\n  dailyTokenBudget: 50\n");
+    const report = await runEval(config, { promptSetPath: "one.json", models: ["a"] }, db, { evalDir: workDir });
+    expect(report.cases[0].error).toBe("Daily token budget would be exceeded; no call made");
+    expect(sent).toEqual([]);
+  });
+
   it("(b) the default max_tokens of the judge follows a limit below 64", async () => {
     writeFileSync(join(workDir, "one.json"), JSON.stringify([{ id: "1", prompt: "x" }]));
     const config = load(`${yaml("maxTokensPerCall", 20)}eval:\n  judge:\n    model: j\n`);

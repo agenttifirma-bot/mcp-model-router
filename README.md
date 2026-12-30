@@ -300,6 +300,8 @@ limits:
 - A value that is not a positive integer, or an unknown key under `limits`, also
   stops startup. So does an `eval.judge.maxTokens` above the `max_tokens` limit
   in force.
+- Only keys inside `limits` are checked for typos. A misspelled section name
+  (`limit:`) or variable name is ignored, and the defaults then apply.
 - A call without `maxTokens` reserves the whole `max_tokens` limit from the
   daily budget. If you set `dailyTokenBudget` low, lower `maxTokensPerCall` too;
   otherwise such calls are refused.

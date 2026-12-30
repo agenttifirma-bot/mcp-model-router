@@ -6,7 +6,7 @@ All notable changes are recorded in this file. The format follows the
 ## [Unreleased]
 
 ### Changed
-- An invalid `config.yaml` now prints only the error message at startup, without a stack trace. The message and the exit code (1) are unchanged.
+- A `config.yaml` that fails validation (a missing or invalid setting) now prints only the error message at startup, without a stack trace. The message and the exit code (1) are unchanged.
 - **Breaking:** the empty-response error code is now `empty_response` instead of the Finnish `vastaus_tyhja`. It is part of the public output: the error message prefix in `route_and_complete`, the `error` field of `run_eval` cases and `error_message` in the call log start with it. Callers that match the old string must update.
 - README now matches what the code does: the daily token budget is counted per SQLite file and protects against mistakes, not against whoever controls `DB_PATH` (a new file starts from zero, and the default path is relative to the working directory, which an MCP client chooses in stdio mode); SQLite also stores the `token_budget` table; the server does start without `LLM_BASE_URL` (it falls back to `http://localhost:4000`); the Claude Desktop example is in English and keeps `LLM_API_KEY` out of `claude_desktop_config.json` with a wrapper script and a private environment file.
 
