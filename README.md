@@ -202,9 +202,10 @@ Request flow, code map and design decisions: [`docs/architecture.md`](./docs/arc
   [Security](#security).
 - **Configuration**: `config.yaml` (with environment variable references, no
   secrets in the file) + the actual values from environment variables.
-- **Cost caps are hard-coded** (`src/lib/limits.ts`): `maxTokens` is an
+- **Cost caps have hard-coded ceilings** (`src/lib/limits.ts`): `maxTokens` is an
   optional parameter, but its upper limit is 4096 and a daily token budget
-  caps total consumption - see [Security](#security).
+  caps total consumption. Configuration can lower the caps, never raise them -
+  see [Cost limits](#cost-limits-tighten-only) and [Security](#security).
 
 ## Installation
 
@@ -237,6 +238,9 @@ Environment variables (example values, no secrets in the repository):
 | `MCP_AUTH_TOKEN`    | **Required in HTTP mode**: Bearer token for the `/mcp` endpoint, at least 32 characters, no whitespace or control characters. The server does not start without it | (not set) |
 | `EVAL_DIR`          | The only directory `run_eval` reads prompt files from (`.json` only). Without it `run_eval` refuses | (not set) |
 | `MCP_ALLOWED_HOSTS` | Comma-separated list of allowed host names in the Host header, without port (DNS rebinding protection). **Required in HTTP mode when `MCP_HTTP_HOST` is not `127.0.0.1`, `localhost` or `::1`**; the server does not start without it | (not set)      |
+| `ROUTER_MAX_TOKENS_PER_CALL` | Lowers the `max_tokens` limit of one call. Can only tighten, see [Cost limits](#cost-limits-tighten-only) | `4096` |
+| `ROUTER_MAX_CALLS_PER_EVAL_RUN` | Lowers the number of model calls allowed in one `run_eval`. Can only tighten | `200` |
+| `ROUTER_DAILY_TOKEN_BUDGET` | Lowers the daily token budget. Can only tighten | `1000000` |
 
 ### Running
 
@@ -299,6 +303,39 @@ database:
   path: ${DB_PATH:-./data/mcp-model-router.sqlite}
 ```
 
+### Cost limits (tighten only)
+
+The optional `limits` section lowers the cost caps. **It can only tighten them.**
+The constants in [`src/lib/limits.ts`](./src/lib/limits.ts) are absolute
+ceilings, and no setting can raise a cap above them. This is a safety feature:
+a typo, a copied config file or a changed environment variable can make the
+server stricter, but cannot switch its cost protection off.
+
+```yaml
+limits:
+  maxTokensPerCall: 1024     # ceiling and default 4096
+  maxCallsPerEvalRun: 50     # ceiling and default 200
+  dailyTokenBudget: 200000   # ceiling and default 1000000
+```
+
+- Without the section and the variables, the defaults apply, as before.
+- The environment variables `ROUTER_MAX_TOKENS_PER_CALL`,
+  `ROUTER_MAX_CALLS_PER_EVAL_RUN` and `ROUTER_DAILY_TOKEN_BUDGET` set the same
+  limits. If a limit is set in both places, the **lower** value applies.
+- A value above the ceiling **stops startup** with an error and exit code 1. It
+  is not silently cut to the ceiling, because you would then run with a
+  different limit from the one you wrote. `maxTokens` in a tool call works the
+  same way.
+- A value that is not a positive integer, or an unknown key under `limits`, also
+  stops startup. So does an `eval.judge.maxTokens` above the `max_tokens` limit
+  in force.
+- Only keys inside `limits` are checked for typos. A misspelled section name
+  (`limit:`) or variable name is ignored, and the defaults then apply.
+- A call without `maxTokens` reserves the whole `max_tokens` limit from the
+  daily budget. If you set `dailyTokenBudget` low, lower `maxTokensPerCall` too;
+  otherwise such calls are refused.
+- The day boundary (`Europe/Helsinki`) is not configurable.
+
 ### Model identifiers: LiteLLM vs. direct OpenRouter
 
 Model identifiers in the `tasks` block are always written in the form LiteLLM
@@ -339,7 +376,7 @@ tasks:
 
 | Tool                  | Description                                                            |
 |-----------------------|-------------------------------------------------------------------------|
-| `route_and_complete`  | Picks a model by the `taskType` parameter and completes the prompt. Uses the fallback model when needed. Optional `maxTokens` (integer 1-4096; a larger value is rejected). |
+| `route_and_complete`  | Picks a model by the `taskType` parameter and completes the prompt. Uses the fallback model when needed. Optional `maxTokens` (integer 1-4096, or up to your own lower limit; a larger value is rejected). |
 | `list_models`         | Lists the task types in `config.yaml` (only `model` and `fallbackModel`, never a route's `systemPrompt`) and the models available from the server's `/models` endpoint (cached; optional `refresh` bypasses the cache; see the limitations below). |
 | `get_usage`           | Returns the state of usage and budget from LiteLLM/OpenRouter. Optional `includeRaw` (boolean, default `false`) adds the provider's raw response; see [`get_usage` and `includeRaw`](#get_usage-and-includeraw). |
 | `run_eval`            | Runs a JSON prompt set across several models and reports cost/latency/quality. |
@@ -546,7 +583,8 @@ much as the keyword check.
 
 The `max_tokens` of a judge call is 64 by default, because the response is a
 single number. If the judge model uses reasoning tokens, raise the value with
-the optional `eval.judge.maxTokens` setting (1-4096). If no judge score is
+the optional `eval.judge.maxTokens` setting (1-4096, or up to your own lower
+`limits.maxTokensPerCall`). If no judge score is
 obtained (the call fails or the response has no unambiguous score from 1 to
 5), the score is left as `null`, and the reason shows in the `judgeError` field
 of the case and in the per-model `judgeErrorCount` figure.
@@ -801,13 +839,14 @@ single directory only.
 - Only `.json` extensions (case-insensitive), checked after `realpath`.
 - The rejection message is always the same and does not contain the path.
 
-**Cost caps** (constants in [`src/lib/limits.ts`](./src/lib/limits.ts),
+**Cost caps** (ceilings in [`src/lib/limits.ts`](./src/lib/limits.ts), which
+configuration can [only tighten](#cost-limits-tighten-only);
 checked in `callChatCompletion`, so they cover `route_and_complete`,
 `run_eval` and the judge):
 
-| Limit | Value | Behaviour |
+| Limit | Ceiling and default | Behaviour |
 |-------|-------|-----------|
-| `max_tokens` per call | 4096 | A larger requested `maxTokens` is **rejected with an error** (not silently reduced). If no value is given, 4096 is sent to the API. |
+| `max_tokens` per call | 4096 | A larger requested `maxTokens` is **rejected with an error** (not silently reduced). If no value is given, the limit in force (4096 by default) is sent to the API. |
 | Model calls per `run_eval` | 200 | Counted as models × prompts (× 2 if the judge is on). Exceeding it is rejected before the first call. |
 | Daily budget | 1,000,000 tokens / day | A day is defined in `Europe/Helsinki` time. |
 
@@ -822,7 +861,7 @@ model work: HTTP 400, 401, 402, 403, 404, 413, 422 or 429, or a connection
 that was refused or whose host name did not resolve. Timeouts, other
 connection errors, HTTP 408, 409 and 5xx keep the reservation. Exceeding the
 budget does not trigger the fallback model.
-Changing the limit requires a code change.
+Raising a limit above its ceiling requires a code change.
 
 The daily budget is counted **per SQLite file**. Two processes with the same
 `DB_PATH` share one budget; a process with a different `DB_PATH` (or a deleted
@@ -905,9 +944,10 @@ CONFIG_PATH=$PWD/config.example.yaml npx @tonyweckstrom/mcp-doctor --env CONFIG_
   reservation of a successful call also stays when its response has no `usage`
   field or reports zero tokens.
 - The cost limits (1,000,000 tokens per day, `max_tokens` 4096, 200 calls per
-  `run_eval`, the `Europe/Helsinki` day boundary) are constants in
-  `src/lib/limits.ts`. They cannot be changed with configuration or an
-  environment variable, only by editing the code and rebuilding.
+  `run_eval`) can be lowered with configuration or environment variables, but
+  not raised: the constants in `src/lib/limits.ts` are ceilings, and raising one
+  means editing the code and rebuilding. The `Europe/Helsinki` day boundary is a
+  constant and cannot be configured. See [Cost limits](#cost-limits-tighten-only).
 - `list_models` fetches the available models from the server's `/models`
   endpoint (since 0.2.0). The result is
   cached (`provider.modelsCacheTtlMs`, default 60 s) and the request times

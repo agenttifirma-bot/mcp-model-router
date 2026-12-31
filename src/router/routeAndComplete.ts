@@ -64,7 +64,7 @@ export async function routeAndComplete(
     timeoutMs: route.timeoutMs ?? config.provider.timeoutMs,
     temperature: input.temperature,
     maxTokens: input.maxTokens,
-    budget: budgetFor(db),
+    budget: budgetFor(db, config.limits),
     signal: options.signal,
   };
 

@@ -104,6 +104,20 @@ eval:
       inputPerMillionUsd: 3.0
       outputPerMillionUsd: 15.0
 
+# Cost limits (optional). These settings can only TIGHTEN the limits built into
+# the code (src/lib/limits.ts), never raise them. This is a safety feature: a
+# mistake in this file or in the environment cannot remove the cost protection.
+# The values below are the built-in ceilings and also the defaults. A higher
+# value, or anything that is not a positive integer, stops startup with an
+# error (exit code 1).
+# The same limits can be set with the environment variables
+# ROUTER_MAX_TOKENS_PER_CALL, ROUTER_MAX_CALLS_PER_EVAL_RUN and
+# ROUTER_DAILY_TOKEN_BUDGET. If both are set, the lower value applies.
+# limits:
+#   maxTokensPerCall: 4096      # max_tokens of one call
+#   maxCallsPerEvalRun: 200     # model calls in one run_eval, judge included
+#   dailyTokenBudget: 1000000   # tokens per day (Europe/Helsinki)
+
 # SQLite only for the call log and eval results - no usage bookkeeping.
 database:
   path: ${DB_PATH:-./data/mcp-model-router.sqlite}

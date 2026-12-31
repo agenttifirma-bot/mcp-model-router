@@ -1,5 +1,6 @@
 import { Db } from "./db.js";
-import { DAILY_TOKEN_BUDGET, budgetDay } from "./limits.js";
+import { effectiveCostLimits, type CostLimits } from "./costLimits.js";
+import { budgetDay } from "./limits.js";
 import { varoita } from "./safeLog.js";
 
 export interface Reservation {
@@ -12,15 +13,23 @@ export interface Reservation {
 }
 
 export interface TokenBudget {
+  /**
+   * Largest max_tokens for one call under this budget. Travels with the mandatory
+   * budget so that no call site can forget it. Missing = the ceiling in limits.ts.
+   */
+  readonly maxTokensPerCall?: number;
   /** Varaa tokeneita ENNEN kutsua. Heittää LimitExceededErrorin, jos päiväraja ylittyisi. */
   reserve(tokens: number): Reservation;
 }
 
-export function createTokenBudget(db: Db): TokenBudget {
+/** `limits` can only tighten the ceilings of limits.ts; a higher value throws. */
+export function createTokenBudget(db: Db, limits?: Partial<CostLimits>): TokenBudget {
+  const { maxTokensPerCall, dailyTokenBudget } = effectiveCostLimits(limits);
   return {
+    maxTokensPerCall,
     reserve(tokens: number): Reservation {
       const day = budgetDay(new Date());
-      db.reserveTokens(day, tokens, DAILY_TOKEN_BUDGET);
+      db.reserveTokens(day, tokens, dailyTokenBudget);
       return {
         settle(actual) {
           if (actual === undefined || !Number.isFinite(actual) || actual < 0) return;
@@ -45,10 +54,10 @@ let processBudgetDb: Db | undefined;
  * käytetään prosessin sisäistä muistikantaa - raja on silti voimassa eikä
  * sitä voi ohittaa jättämällä db pois.
  */
-export function budgetFor(db?: Db): TokenBudget {
-  if (db) return createTokenBudget(db);
+export function budgetFor(db?: Db, limits?: Partial<CostLimits>): TokenBudget {
+  if (db) return createTokenBudget(db, limits);
   processBudgetDb ??= new Db(":memory:");
-  return createTokenBudget(processBudgetDb);
+  return createTokenBudget(processBudgetDb, limits);
 }
 
 /**
